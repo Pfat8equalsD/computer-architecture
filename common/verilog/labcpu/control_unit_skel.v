@@ -82,9 +82,30 @@ assign l_w_rm   = {i_w_ir[13], i_w_ir[14], i_w_ir[15]};
 localparam l_p_state_RESET            = 16'h00;            // initial state
 localparam l_p_state_FETCH            = 16'h10;            // load instruction to instruction register
 localparam l_p_state_DECODE           = 16'h20;            // analyze loaded instruction
+localparam l_p_state_LOAD_DIRECT      = 16'h30;
+localparam l_p_state_LOAD_INDIRECT    = 16'h34;
+localparam l_p_state_LOAD_REG         = 16'h37;
+localparam l_p_state_LOAD_DISP_SUM    = 16'h38;
+localparam l_p_state_LOAD_REG_SUM     = 16'h3D;
+localparam l_p_state_LOAD_REG_SUM_IDX = 16'h3E;
+localparam l_p_state_LOAD_AUTOINC     = 16'h40;
+localparam l_p_state_LOAD_AUTODEC     = 16'h43;
+localparam l_p_state_LOAD_SRC_IMM     = 16'h70;
+localparam l_p_state_LOAD_SRC_STACK   = 16'h73;
+localparam l_p_state_LOAD_SRC_REG     = 16'h78;
+localparam l_p_state_LOAD_SRC_MEM     = 16'h7A;
+localparam l_p_state_LOAD_SRC_RA      = 16'h7A;
+localparam l_p_state_LOAD_SRC_IO      = 16'h7A;
+localparam l_p_state_LOAD_DST_REG     = 16'h79;
+localparam l_p_state_LOAD_DST_STACK   = 16'h79;
+localparam l_p_state_LOAD_DST_MEM     = 16'h7A;
+localparam l_p_state_LOAD_DST_IO      = 16'h7A;
 localparam l_p_state_INC_PC           = 16'h90;            // increment program counter
+localparam l_p_state_HLT              = 16'hFF;            // wait for interrupt
 
 reg [(l_p_state_width - 1) : 0] l_r_state = l_p_state_RESET, l_r_state_next;
+reg [(l_p_state_width - 1) : 0] l_r_decoded_index, l_r_decoded_index_next;      // stores decoded source operand load state
+reg [(l_p_state_width - 1) : 0] l_r_decoded_disp, l_r_decoded_disp_next;      // stores decoded source operand load state
 reg [(l_p_state_width - 1) : 0] l_r_decoded_src, l_r_decoded_src_next;      // stores decoded source operand load state
 reg [(l_p_state_width - 1) : 0] l_r_decoded_dst, l_r_decoded_dst_next;      // stores decoded destination operand load state
 reg [(l_p_state_width - 1) : 0] l_r_decoded_exec, l_r_decoded_exec_next;    // stores decoded execute state
@@ -108,6 +129,8 @@ always @(posedge i_w_clk or negedge i_w_reset) begin
     end else begin
         l_r_state <= l_r_state_next;
         if(l_r_state == l_p_state_DECODE) begin
+            l_r_decoded_index <= l_r_decoded_index_next;
+            l_r_decoded_disp_next <= l_r_decoded_disp_next;
             l_r_decoded_src <= l_r_decoded_src_next;
             l_r_decoded_dst <= l_r_decoded_dst_next;
             l_r_decoded_exec <= l_r_decoded_exec_next;
@@ -122,6 +145,8 @@ end
 always @(*) begin
     // To not have to write this every time
     l_r_state_next = l_r_state + 'd1;
+    l_r_decoded_index_next = l_p_state_RESET;
+    l_r_decoded_disp_next = l_p_state_RESET;
     l_r_decoded_src_next = l_p_state_RESET;
     l_r_decoded_dst_next = l_p_state_RESET;
     l_r_decoded_exec_next = l_p_state_RESET;
@@ -157,6 +182,281 @@ always @(*) begin
     case(l_r_state)
         l_p_state_RESET: begin
             l_r_state_next = l_p_state_RESET;
+        end
+        l_p_state_LOAD_DIRECT: begin
+            o_r_pc_oe = 1;
+            o_r_t1_we = 1;
+        end
+        l_p_state_LOAD_DIRECT + 'd1: begin
+            o_r_t1_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_carry = 1;
+            o_r_alu_oe = 1;
+            o_r_ma_we = 1;
+            o_r_pc_we = 1;
+        end
+        l_p_state_LOAD_DIRECT + 'd2: begin
+            o_r_ma_oe = 1;
+        end
+        l_p_state_LOAD_DIRECT + 'd3: begin
+            o_r_t1_we = !l_r_decoded_d;
+            o_r_t2_we = l_r_decoded_d;
+            o_r_ram_oe = 1;
+            l_r_state_next = l_r_decoded_src;
+        end
+        l_p_state_LOAD_INDIRECT: begin
+            o_r_pc_oe = 1;
+            o_r_t1_we = 1;
+        end
+        l_p_state_LOAD_INDIRECT + 'd1: begin
+            o_r_ma_we = 1;
+            o_r_pc_we = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_en = 1;
+            o_r_alu_carry = 1;
+            o_r_t1_oe = 1;
+        end
+        l_p_state_LOAD_INDIRECT + 'd2: begin
+            o_r_ma_oe = 1;
+        end
+        l_p_state_LOAD_INDIRECT + 'd3: begin
+            o_r_ma_we = 1;
+            o_r_ram_oe = 1;
+            l_r_state_next = l_p_state_LOAD_DIRECT + 'd2;
+        end
+        l_p_state_LOAD_REG: begin
+            o_r_regs_addr = {1'b1, l_w_rm[1:2]};
+            o_r_regs_oe = 1;
+            o_r_t1_we = !l_r_decoded_d;
+            o_r_t2_we = l_r_decoded_d;
+            l_r_state_next = l_r_decoded_disp;
+        end
+        l_p_state_DISP_SUM: begin
+            o_r_pc_oe = 1;
+            o_r_t1_we = l_r_decoded_d;
+            o_r_t2_we = !l_r_decoded_d;
+        end
+        l_p_state_DISP_SUM + 'd1: begin
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_oe = 1;
+            o_r_alu_carry = 1;
+            o_r_t1_oe = l_r_decoded_d;
+            o_r_t2_oe = !l_r_decoded_d;
+            o_r_ma_we = 1;
+            o_r_pc_we = 1;
+        end
+        l_p_state_DISP_SUM + 'd2: begin
+            o_r_ma_oe = 1;
+        end
+        l_p_state_DISP_SUM + 'd3: begin
+            o_r_ram_oe = 1;
+            o_r_t1_we = l_r_decoded_d;
+            o_r_t2_we = !l_r_decoded_d;
+        end
+        l_p_state_DISP_SUM + 'd4: begin
+            o_r_t1_oe = 1;
+            o_r_t2_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_oe = 1;
+            o_r_alu_carry = 0;
+            o_r_t1_we = !l_r_decoded_d;
+            o_r_t2_we = l_r_decoded_d;
+            l_r_state_next = l_r_decoded_src;
+        end
+        l_p_state_LOAD_REG_SUM: begin
+            o_r_regs_addr = {2'b11, (l_w_mod == 2'b01 && l_w_rm[0:1] == 2'b10) ? l_w_rm[2] : l_w_rm[1]};
+            o_r_regs_oe = 1;
+            o_r_t1_we = !l_r_decoded_d;
+            o_r_t2_we = l_r_decoded_d;
+            l_r_state_next = l_r_decoded_index;
+        end
+        l_p_state_LOAD_REG_SUM_IDX: begin 
+            o_r_regs_addr = {2'b10, l_w_rm[2]};
+            o_r_regs_oe = 1;
+            o_r_t1_we = l_r_decoded_d;
+            o_r_t2_we = !l_r_decoded_d;
+        end
+        l_p_state_LOAD_REG_SUM_IDX + 'd1: begin
+            o_r_t1_oe = 1;
+            o_r_t2_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_oe = 1;
+            o_r_alu_carry = 0;
+            o_r_t1_we = !l_r_decoded_d;
+            o_r_t2_we = l_r_decoded_d;
+            l_r_state_next = l_r_decoded_disp;
+        end
+        l_p_state_LOAD_AUTOINC: begin
+            o_r_regs_addr = {2'b10, l_w_rm[2]};
+            o_r_regs_oe = 1;
+            o_r_t1_we = l_r_decoded_d;
+            o_r_t2_we = !l_r_decoded_d;
+        end
+        l_p_state_LOAD_AUTOINC + 'd1: begin
+            o_r_t1_oe = 1;
+            o_r_t2_oe = 1;
+            o_r_t1_we = !l_r_decoded_d;
+            o_r_t2_we = l_r_decoded_d;
+            o_r_alu_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_carry = 0;
+        end
+        l_p_state_LOAD_AUTOINC + 'd2: begin
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_oe = 1;
+            o_r_alu_carry = 1;
+            o_r_t1_oe = l_r_decoded_d;
+            o_r_t2_oe = !l_r_decoded_d;
+            o_r_regs_addr = {2'b10, l_w_rm[2]};
+            o_r_regs_we = 1;
+            l_r_state_next = l_r_decoded_src;
+        end
+        l_p_state_LOAD_AUTODEC: begin
+            o_r_regs_addr = p_XA_address;
+            o_r_regs_oe = 1;
+            o_r_t1_we = l_r_decoded_d;
+            o_r_t2_we = !l_r_decoded_d;
+        end
+        l_p_state_LOAD_AUTODEC + 'd1: begin
+            o_r_t1_oe = l_r_decoded_d;
+            o_r_t2_oe = !l_r_decoded_d;
+            o_r_alu_opcode = l_r_decoded_d ? p_opcode_SBB1 : p_opcode_SBB2;
+            o_r_alu_oe = 1;
+            o_r_alu_carry = 1;
+            o_r_t1_we = l_r_decoded_d;
+            o_r_t2_we = !l_r_decoded_d;
+            o_r_regs_addr = p_XA_address;
+            o_r_regs_we = 1;
+        end
+        l_p_state_LOAD_AUTODEC + 'd2: begin 
+            o_r_t1_oe = 1;
+            o_r_t2_oe = 1;
+            o_r_t1_we = !l_r_decoded_d;
+            o_r_t2_we = l_r_decoded_d;
+            o_r_alu_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_carry = 0;
+            l_r_state_next = l_r_decoded_src;
+        end
+        // SRC STATES
+        l_p_state_LOAD_IMM: begin
+            o_r_pc_oe = 1;
+            o_r_t2_we = 1;
+        end
+        l_p_state_LOAD_IMM + 'd1: begin
+            o_r_alu_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_carry = 1;
+            o_r_ma_we = 1;
+            o_r_pc_we = 1;
+            o_r_t2_oe = 1;
+        end
+        l_p_state_LOAD_IMM + 'd2: begin
+            o_r_ma_oe = 1;
+        end
+        l_p_state_LOAD_IMM + 'd3: begin
+            o_r_ram_oe = 1;
+            o_r_t2_we = 1;
+            l_r_state_next = l_r_decoded_dst;
+        end
+        l_p_state_LOAD_SRC_STACK: begin
+            o_r_regs_addr = p_SP_address;
+            o_r_regs_oe = 1;
+            o_r_t2_we = 1;
+            o_r_ma_we = 1;
+        end
+        l_p_state_LOAD_SRC_STACK + 'd1: begin
+            o_r_t2_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_carry = 1;
+            o_r_alu_oe = 1;
+            o_r_regs_addr = p_SP_address;
+            o_r_regs_we = 1;
+            o_r_ma_oe = 1;
+        end
+        l_p_state_LOAD_SRC_STACK + 'd2: begin
+            o_r_ram_oe = 1;
+            o_r_t2_we = 1;
+            l_r_state_next = l_r_decoded_dst;
+        end
+        l_p_state_LOAD_SRC_REG: begin
+            o_r_t2_we = 1;
+            o_r_regs_addr = l_r_decoded_d ? l_w_rm : l_w_rg;
+            o_r_regs_oe = 1;
+            l_r_state_next = l_r_decoded_dst;
+        end
+        l_p_state_LOAD_SRC_MEM: begin
+            o_r_t2_oe = 1;
+            o_r_alu_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC;
+            o_r_alu_carry = 0;
+            o_r_ma_we = 1;
+        end
+        l_p_state_LOAD_SRC_MEM + 'd1: begin
+            o_r_ma_oe = 1;
+        end
+        l_p_state_LOAD_SRC_MEM + 'd2: begin
+            o_r_ram_oe = 1;
+            o_r_t2_we = 1;
+            l_r_state_next = l_r_decoded_dst;
+        end
+        l_p_state_LOAD_SRC_IO: begin
+            o_r_ioa_we = 1;
+            o_r_ir_oe = 1;
+        end
+        l_p_state_LOAD_SRC_IO + 'd1: begin
+            o_r_ioa_oe = 1;
+        end
+        l_p_state_LOAD_SRC_IO + 'd2: begin
+            o_r_io_oe = 1;
+            o_r_t2_we = 1;
+            l_r_state_next = l_r_decoded_exec;
+        end
+        l_p_state_LOAD_SRC_RA: begin
+            o_r_regs_addr = p_RA_address;
+            o_r_regs_oe = 1;
+            o_r_t2_we = 1;
+            l_r_state_next = l_r_decoded_dst;
+        end
+        l_p_state_LOAD_DST_REG: begin
+            o_r_t1_we = 1; 
+            o_r_regs_addr = l_r_decoded_d ? l_w_rm : l_w_rg;
+            o_r_regs_oe = 1;
+
+            l_r_state_next = l_r_decoded_exec;
+        end
+        l_p_state_LOAD_DST_STACK: begin
+            o_r_regs_addr = p_SP_address;
+            o_r_regs_oe = 1;
+            o_r_t1_we = 1;
+        end
+        l_p_state_LOAD_DST_STACK + 'd1: begin
+            o_r_t1_oe = 1;
+            o_r_alu_opcode = p_opcode_SBB1;
+            o_r_alu_carry = 1;
+            o_r_ma_we = 1;
+            o_r_regs_we = 1;
+            o_r_regs_addr = p_SP_address;
+            l_r_state_next = l_r_decoded_exec;
+        end
+        l_p_state_LOAD_DST_MEM: begin
+            o_r_t1_oe = 1;
+            o_r_alu_opcode = p_opcode_ADC'
+            o_r_alu_carry = 0;
+            o_r_ma_we = 1;
+        end
+        l_p_state_LOAD_DST_MEM + 'd1: begin
+            o_r_ma_oe = 1;
+        end
+        l_p_state_LOAD_DST_MEM + 'd2: begin
+            o_r_ram_oe = 1;
+            o_r_t1_we = 1;
+            l_r_state_next = l_r_decoded_exec;
+        end
+        l_p_state_LOAD_DST_IO: begin
+            o_r_ir_oe = 1;
+            o_r_ioa_we = 1;
+            l_r_state_next = l_r_decoded_exec;
         end
         default: l_r_state_next = l_p_state_RESET;
     endcase
